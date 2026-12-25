@@ -1,0 +1,5 @@
+"Boot with standard options"      "root=UUID=$INSTALL_FS_UUID ro $GRUB_LINUX_OPTIONS $GRUB_LINUX_DEFAULT_OPTIONS"
+"Boot to terminal (no desktop)"   "root=UUID=$INSTALL_FS_UUID ro $GRUB_LINUX_OPTIONS $GRUB_LINUX_DEFAULT_OPTIONS systemd.unit=multi-user.target"
+"Boot with safe graphics"         "root=UUID=$INSTALL_FS_UUID ro nomodeset $GRUB_LINUX_OPTIONS $GRUB_LINUX_DEFAULT_OPTIONS"
+"Boot to single-user mode"        "root=UUID=$INSTALL_FS_UUID ro $GRUB_LINUX_OPTIONS $GRUB_LINUX_DEFAULT_OPTIONS single"
+"Boot to recovery mode"           "root=UUID=$INSTALL_FS_UUID ro recovery nomodeset dis_ucode_ldr $GRUB_LINUX_OPTIONS"
