@@ -1,3 +1,6 @@
+Note: All the README files were AI generated and contain some inaccuracies.
+    All code was handwritten by me, though AI was sourced in solving some of the problems encountered.
+
 # macOS + Ubuntu on a MacBook Pro 11,5
 
 Scripts and notes for running macOS Monterey and Ubuntu 26.04 side by side on a Mid-2015 15" MacBook Pro (MacBookPro11,5), with rEFInd as the boot manager.
