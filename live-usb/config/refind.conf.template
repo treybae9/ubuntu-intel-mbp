@@ -282,43 +282,6 @@ spoof_osx_version 10.9
 #
 # Custom entries:
 
-menuentry "Ubuntu 24.04" {
-    icon     \EFI\refind\themes\raccoon\icons\os_ubuntu.png
-    volume   "1ae5331d-8524-4a3d-9380-ac18d980832a"
-    loader   \boot\vmlinuz
-    initrd   \boot\initrd.img
-    options  "root=UUID=22cebc44-f614-4697-be2b-fc95e718b581 ro crashkernel=256M intel_iommu=off radeon.si_support=1 amdgpu.si_support=0"
-    
-    submenuentry "Verbose boot" {
-        options "root=UUID=22cebc44-f614-4697-be2b-fc95e718b581 ro crashkernel=256M intel_iommu=off radeon.si_support=1 amdgpu.si_support=0"
-    }
-    submenuentry "Safe graphics" {
-        options "root=UUID=22cebc44-f614-4697-be2b-fc95e718b581 ro crashkernel=256M nomodeset intel_iommu=off radeon.si_support=1 amdgpu.si_support=0"
-    }
-    submenuentry "Recovery mode" {
-        options "root=UUID=22cebc44-f614-4697-be2b-fc95e718b581 ro recovery nomodeset dis_ucode_ldr"
-    }
-    submenuentry "Previous kernel" {
-        loader \boot\vmlinuz.old
-        initrd \boot\initrd.img.old
-    }
-    
-}
-
-menuentry "Ubuntu 24.04 Terminal" {
-    icon     \EFI\refind\themes\raccoon\icons\os_ubuntu_terminal.png
-    volume   "1ae5331d-8524-4a3d-9380-ac18d980832a"
-    loader   \boot\vmlinuz
-    initrd   \boot\initrd.img
-    options "root=UUID=22cebc44-f614-4697-be2b-fc95e718b581 ro intel_iommu=off radeon.si_support=1 amdgpu.si_support=0 systemd.unit=multi-user.target"
-}
-
-menuentry "GRUB Ubuntu 24.04" {
-    icon     \EFI\refind\themes\raccoon\icons\os_grub_thick.png
-    volume   "560ef85d-8a12-4059-9efa-c950a48d86f5"
-    loader   \EFI\ubuntu-24.04\grubx64.efi
-}
-
 menuentry "Ubuntu $UBUNTU_VER" {
     icon     \EFI\refind\icons\os_ubuntu.png
     volume   "$INSTALL_PART_UUID"
