@@ -1,3 +1,8 @@
+> **Warning:** These scripts are not 100% complete. You may have to edit the scripts or manually do some steps. I was able to successfully install Ubuntu using only these scripts but that was specific to my computer. The pre and post install scripts are the most important scripts and they work exactly as intended. The OSX script is really just a rEFInd installer with the configuration tailored towards this OSX Ubuntu dual boot setup.
+
+Note: All the README files were AI generated and contain some inaccuracies.
+    All code was handwritten by me, though AI was sourced in solving some of the problems encountered.
+
 # macOS + Ubuntu on a MacBook Pro 11,5
 
 Scripts and notes for running macOS Monterey and Ubuntu 26.04 side by side on a Mid-2015 15" MacBook Pro (MacBookPro11,5), with rEFInd as the boot manager.
