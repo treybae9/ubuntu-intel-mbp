@@ -1,37 +1,8 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
-if [[ "$SCRIPT_DIR" == "${BASH_SOURCE[0]}" ]]; then
-    SCRIPT_DIR="."
-fi
-cd "$SCRIPT_DIR"
-
-if (( $# != 3 )); then
-    echo "Usage: $0 <efi partition> <preboot volume> <macOS volume>   (see: diskutil list internal)"
-    exit 1
-fi
-
-EFI_DISK="$1"       # e.g. disk0s1
-PREBOOT_DISK="$2"   # e.g. disk1s2
-MACOS_DISK="$3"     # e.g. disk1s5, the one named Macintosh HD
-
-EFI_DISK="$1"       # e.g. disk2s1
-PREBOOT_DISK="$2"   # e.g. disk1s2
-STAMP="$(date +%Y%m%d-%H%M%S)"
-SWAPPED=0
-HAD_OLD=0
-
-
 PREBOOT_UUID=""
 REFIND_SRC_DIR="./refind/refind-0.14.2"
-for f in refind_x64.efi refind.conf drivers_x64/ext4_x64.efi; do
-    if [[ ! -f "$REFIND_SRC_DIR/$f" ]]; then
-        echo "[ FAIL ]  Missing $REFIND_SRC_DIR/$f"
-        exit 1
-    fi
-done
-
 
 on_exit() {
     local code=$?
@@ -47,23 +18,69 @@ on_exit() {
 trap 'echo "[ FAIL ]  Error $? on line $LINENO: $BASH_COMMAND" >&2' ERR
 trap on_exit EXIT
 
+# ensure we are in the scripts directory so relative paths work
+# properly. ensure the correct number of scirpt arguments were provided.
+# verifies all the necessary rEFInd files are present for a working install.
+verify_and_init() {
+    # ensure we are in the script's directory
+    SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+    if [[ "$SCRIPT_DIR" == "${BASH_SOURCE[0]}" ]]; then
+        SCRIPT_DIR="."
+    fi
+    cd "$SCRIPT_DIR"
 
+    # verify script argument count
+    if (( $# != 3 )); then
+        echo "Usage: $0 <efi partition> <preboot volume> <macOS volume>   (see: diskutil list internal)"
+        exit 1
+    fi
 
+    # verify that rEFInd source has the necessary files to run and boot Ubuntu
+    for f in refind_x64.efi refind.conf drivers_x64/ext4_x64.efi; do
+        if [[ ! -f "$REFIND_SRC_DIR/$f" ]]; then
+            echo "[ FAIL ]  Missing $REFIND_SRC_DIR/$f"
+            exit 1
+        fi
+    done
+    echo "[  OK  ]  Necessary rEFInd install files present"
+
+    # set script variables
+    EFI_DISK="$1"       # e.g. disk0s1
+    PREBOOT_DISK="$2"   # e.g. disk1s2
+    MACOS_DISK="$3"     # e.g. disk1s5, the one named Macintosh HD
+    echo "[ INFO ]  EFI disk: $EFI_DISK"
+    echo "[ INFO ]  Preboot disk: $PREBOOT_DISK"
+    echo "[ INFO ]  Macintosh HD disk: $MACOS_DISK"
+
+    STAMP="$(date +%Y%m%d-%H%M%S)"
+    # flags used for restoring
+    SWAPPED=0
+    HAD_OLD=0
+}
+
+# mounts volume and returns mount point path
 mount_volume() {
     diskutil mount "$1" >/dev/null
     diskutil info "$1" | sed -n 's/^ *Mount Point: *//p'
 }
 
+# verifies that input EFI disk contains EFI partition and then
+# mounts the EFI disk
 mount_efi() {
+    # Does EFI disk exist and does it contain an EFI partition
     if ! diskutil info "$EFI_DISK" | grep 'Partition Type: *EFI' >/dev/null; then
         echo "[ FAIL ]  $EFI_DISK is not an EFI partition"
         exit 1
     fi
+    # mount EFI disk and save mount path
     EFI_MNT_PATH="$(mount_volume "$EFI_DISK")"
+    # verify EFI disk is mounted at mount path
     [[ -n "$EFI_MNT_PATH" ]] || { echo "[ FAIL ]  Could not mount $EFI_DISK"; exit 1; }
-    REFIND_DST_PATH="$EFI_MNT_PATH/EFI/refind"
+    echo "[ INFO ]  Mounted $EFI_DISK at $EFI_MNT_PATH"
 }
 
+# locates the macOS Preboot UUID folder name and inserts that UUID into
+# the macOS rEFInd entry
 find_preboot_uuid() {
     local mnt group d name
     group="$(diskutil info "$MACOS_DISK" | sed -n 's/^ *APFS Volume Group: *\([0-9A-Fa-f-]*\).*/\1/p')"
@@ -88,41 +105,43 @@ find_preboot_uuid() {
     echo "[  OK  ]  macOS Preboot UUID: $PREBOOT_UUID"
 }
 
-find_preboot_uuid_old() {
-    local mnt f dir count=0
-    mnt="$(mount_volume "$PREBOOT_DISK")"
-    [[ -n "$mnt" ]] || { echo "[ FAIL ]  Could not mount $PREBOOT_DISK"; exit 1; }
-    for f in "$mnt"/*/System/Library/CoreServices/boot.efi; do
-        [[ -f "$f" ]] || continue
-        dir="${f#"$mnt"/}"
-        PREBOOT_UUID="${dir%%/*}"
-        count=$((count + 1))
-    done
-    if (( count != 1 )); then
-        echo "[ FAIL ]  Expected one macOS boot.efi on $PREBOOT_DISK, found $count"
-        exit 1
-    fi
-    echo "[  OK  ]  macOS Preboot UUID: $PREBOOT_UUID"
-}
-
 # Install rEFInd files to the EFI partition
 install_refind() {
+    echo "[ INFO ]  Installing rEFInd..."
+    # install path for rEFInd
+    REFIND_DST_PATH="$EFI_MNT_PATH/EFI/refind"
+    # temporay install path for rEFInd
     local new_refind="$REFIND_DST_PATH.new-$STAMP"
-    mkdir -p "$EFI_MNT_PATH/EFI"
+    # install/copy rEFInd to temporary install path
     cp -R "$REFIND_SRC_DIR" "$new_refind"
-    sed "s/\$PREBOOT_UUID/$PREBOOT_UUID/g" "$REFIND_SRC_DIR/refind.conf" > "$new_refind/refind.conf"
-    grep -q "$PREBOOT_UUID" "$new_refind/refind.conf" || { echo "[ FAIL ]  macOS entry not filled in"; exit 1; }
+    echo "[  OK  ]  Temporarily copied $REFIND_SRC_DIR to $new_refind"
+    # insert Preboot folder UUID into macOS entry in refind.conf configuration file
+    sed "s/\$PREBOOT_UUID/$PREBOOT_UUID/g" "$REFIND_SRC_DIR/refind.conf" \
+        > "$new_refind/refind.conf"
+    # verify that the Preboot folder UUID was inserted into refind.conf
+    grep -q "$PREBOOT_UUID" "$new_refind/refind.conf" \
+        || { echo "[ FAIL ]  macOS entry not filled in"; exit 1; }
+    # check for existing rEFInd installation and created backup if one is found
     if [[ -d "$REFIND_DST_PATH" ]]; then
         mv "$REFIND_DST_PATH" "$REFIND_DST_PATH.bak-$STAMP"
+        echo "[ INFO ] Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
         HAD_OLD=1
     fi
     SWAPPED=1
+    # move rEFInd from temporary install location to final install location
     mv "$new_refind" "$REFIND_DST_PATH"
+    echo "[  OK  ]  rEFInd installed"
+    # bless the refind_x64.efi bootloader so that Apple's firmware will actually 
+    # load it on boot
+    echo "[ INFO ]  Blessing $REFIND_DST_PATH/refind_x64.efi so macOS will boot it..."
     bless --mount "$EFI_MNT_PATH" --setBoot \
         --file "$REFIND_DST_PATH/refind_x64.efi" --shortform
-    echo "[  OK  ]  rEFInd installed and blessed. Restart to test it"
+    echo "[  OK  ]  refind_x64.efi blessed. Restart to test rEFInd installation"
 }
 
+# switches the primary GPU from the AMD discrete GPU to the Intel integrated GPU,
+# by writing NVRAM. If this fails, then Safe Graphics is required for Live USB boot
+# of Ubuntu. Otherwise, the live USB Ubuntu will load with a black screen.
 switch_gpu() {
     if nvram fa4ce28d-b62f-4c99-9cc3-6815686e30f9:gpu-power-prefs=%01%00%00%00; then
         echo "[  OK  ]  Intel GPU set as the default GPU"
@@ -136,9 +155,12 @@ switch_gpu() {
     fi
 }
 
+
+verify_and_init
 mount_efi
 find_preboot_uuid
-#install_refind
+install_refind
+switch_gpu
 
 exit 0
 
