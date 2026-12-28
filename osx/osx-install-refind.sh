@@ -4,6 +4,25 @@ set -Eeuo pipefail
 PREBOOT_UUID=""
 REFIND_SRC_DIR="./refind/refind-0.14.2"
 
+# variables used for restoring
+STAMP="$(date +%Y%m%d-%H%M%S)"
+SWAPPED=0
+HAD_OLD=0
+
+# verify script argument count
+if (( $# != 3 )); then
+    echo "Usage: $0 <efi partition> <preboot volume> <macOS volume>   (see: diskutil list internal)"
+    exit 1
+fi
+
+# set script variables
+EFI_DISK="$1"       # e.g. disk0s1
+PREBOOT_DISK="$2"   # e.g. disk1s2
+MACOS_DISK="$3"     # e.g. disk1, the one named Macintosh HD
+echo "[ INFO ]  EFI disk: $EFI_DISK"
+echo "[ INFO ]  Preboot disk: $PREBOOT_DISK"
+echo "[ INFO ]  Macintosh HD disk: $MACOS_DISK"
+
 on_exit() {
     local code=$?
     trap - ERR EXIT
@@ -29,12 +48,6 @@ verify_and_init() {
     fi
     cd "$SCRIPT_DIR"
 
-    # verify script argument count
-    if (( $# != 3 )); then
-        echo "Usage: $0 <efi partition> <preboot volume> <macOS volume>   (see: diskutil list internal)"
-        exit 1
-    fi
-
     # verify that rEFInd source has the necessary files to run and boot Ubuntu
     for f in refind_x64.efi refind.conf drivers_x64/ext4_x64.efi; do
         if [[ ! -f "$REFIND_SRC_DIR/$f" ]]; then
@@ -43,19 +56,6 @@ verify_and_init() {
         fi
     done
     echo "[  OK  ]  Necessary rEFInd install files present"
-
-    # set script variables
-    EFI_DISK="$1"       # e.g. disk0s1
-    PREBOOT_DISK="$2"   # e.g. disk1s2
-    MACOS_DISK="$3"     # e.g. disk1s5, the one named Macintosh HD
-    echo "[ INFO ]  EFI disk: $EFI_DISK"
-    echo "[ INFO ]  Preboot disk: $PREBOOT_DISK"
-    echo "[ INFO ]  Macintosh HD disk: $MACOS_DISK"
-
-    STAMP="$(date +%Y%m%d-%H%M%S)"
-    # flags used for restoring
-    SWAPPED=0
-    HAD_OLD=0
 }
 
 # mounts volume and returns mount point path
@@ -114,7 +114,7 @@ install_refind() {
     local new_refind="$REFIND_DST_PATH.new-$STAMP"
     # install/copy rEFInd to temporary install path
     cp -R "$REFIND_SRC_DIR" "$new_refind"
-    echo "[  OK  ]  Temporarily copied $REFIND_SRC_DIR to $new_refind"
+    echo "[ INFO ]  Temporarily installed $REFIND_SRC_DIR to $new_refind"
     # insert Preboot folder UUID into macOS entry in refind.conf configuration file
     sed "s/\$PREBOOT_UUID/$PREBOOT_UUID/g" "$REFIND_SRC_DIR/refind.conf" \
         > "$new_refind/refind.conf"
@@ -122,15 +122,16 @@ install_refind() {
     grep -q "$PREBOOT_UUID" "$new_refind/refind.conf" \
         || { echo "[ FAIL ]  macOS entry not filled in"; exit 1; }
     # check for existing rEFInd installation and created backup if one is found
+    echo "[ INFO ]  Checking for existing rEFInd install..."
     if [[ -d "$REFIND_DST_PATH" ]]; then
         mv "$REFIND_DST_PATH" "$REFIND_DST_PATH.bak-$STAMP"
-        echo "[ INFO ] Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
+        echo "[ INFO ]  Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
         HAD_OLD=1
     fi
     SWAPPED=1
     # move rEFInd from temporary install location to final install location
     mv "$new_refind" "$REFIND_DST_PATH"
-    echo "[  OK  ]  rEFInd installed"
+    echo "[  OK  ]  rEFInd installed to $REFIND_SRC_DIR"
     # bless the refind_x64.efi bootloader so that Apple's firmware will actually 
     # load it on boot
     echo "[ INFO ]  Blessing $REFIND_DST_PATH/refind_x64.efi so macOS will boot it..."
@@ -140,7 +141,7 @@ install_refind() {
 }
 
 # switches the primary GPU from the AMD discrete GPU to the Intel integrated GPU,
-# by writing NVRAM. If this fails, then Safe Graphics is required for Live USB boot
+# by writing NVRAM. If this fails, then Safe Graphics is required for live USB boot
 # of Ubuntu. Otherwise, the live USB Ubuntu will load with a black screen.
 switch_gpu() {
     if nvram fa4ce28d-b62f-4c99-9cc3-6815686e30f9:gpu-power-prefs=%01%00%00%00; then
@@ -165,10 +166,10 @@ switch_gpu
 exit 0
 
 
-# command -v diskutil bless sed grep date dirname cp mv mkdir
+# useful commands
 # diskutil list internal
-# diskutil info disk1s5 | grep "Volume Group"
-# diskutil mount disk1s2
+# diskutil info disk1s1 | grep "Volume Group"
 # diskutil info disk1s2 | grep "Mount Point"
 # ls -l <mount point>
 # ls <mount point>/*/System/Library/CoreServices/boot.efi
+# bless --mount "<EFI_MNT_PATH>" --setBoot --file "<REFIND_PATH>/refind_x64.efi" --shortform
