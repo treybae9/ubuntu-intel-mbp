@@ -82,24 +82,25 @@ mount_efi() {
 # locates the macOS Preboot UUID folder name and inserts that UUID into
 # the macOS rEFInd entry
 find_preboot_uuid() {
-    local mnt group d name
-    group="$(diskutil info "$MACOS_DISK" | sed -n 's/^ *APFS Volume Group: *\([0-9A-Fa-f-]*\).*/\1/p')"
-    [[ -n "$group" ]] || { echo "[ FAIL ]  No APFS Volume Group found for $MACOS_DISK"; exit 1; }
-    mnt="$(mount_volume "$PREBOOT_DISK")"
-    [[ -n "$mnt" ]] || { echo "[ FAIL ]  Could not mount $PREBOOT_DISK"; exit 1; }
+    local pb_mnt mhd_group dir fmt_name
+    mdh_group="$(diskutil info "$MACOS_DISK" | sed -n 's/^ *APFS Volume Group: *\([0-9A-Fa-f-]*\).*/\1/p')"
+    [[ -n "$mhd_group" ]] || { echo "[ FAIL ]  No APFS Volume Group found for $MACOS_DISK"; exit 1; }
+    pb_mnt="$(mount_volume "$PREBOOT_DISK")"
+    echo "[ INFO ]  Mounted $PREBOOT_DISK at $pb_mnt"
+    [[ -n "$pb_mnt" ]] || { echo "[ FAIL ]  Could not mount $PREBOOT_DISK"; exit 1; }
     # match without regard to case, but keep the folder name exactly as it is on disk
     shopt -s nocasematch
-    for d in "$mnt"/*/; do
-        name="${d%/}"
-        name="${name##*/}"
-        if [[ "$name" == "$group" && -f "$d/System/Library/CoreServices/boot.efi" ]]; then
-            PREBOOT_UUID="$name"
+    for dir in "$pb_mnt"/*/; do
+        fmt_name="${dir%/}"
+        fmt_name="${name##*/}"
+        if [[ "$fmt_name" == "$mhd_group" && -f "$dir/System/Library/CoreServices/boot.efi" ]]; then
+            PREBOOT_UUID="$fmt_name"
         fi
     done
     shopt -u nocasematch
     if [[ -z "$PREBOOT_UUID" ]]; then
-        echo "[ FAIL ]  No bootable folder for $group on $PREBOOT_DISK. Folders found:"
-        ls "$mnt"
+        echo "[ FAIL ]  No bootable folder for $mhd_group on $PREBOOT_DISK. Folders found:"
+        ls "$pb_mnt"
         exit 1
     fi
     echo "[  OK  ]  macOS Preboot UUID: $PREBOOT_UUID"
@@ -114,7 +115,7 @@ install_refind() {
     local new_refind="$REFIND_DST_PATH.new-$STAMP"
     # install/copy rEFInd to temporary install path
     cp -R "$REFIND_SRC_DIR" "$new_refind"
-    echo "[ INFO ]  Temporarily installed $REFIND_SRC_DIR to $new_refind"
+    echo "[  OK  ]  Temporarily copied $REFIND_SRC_DIR to $new_refind"
     # insert Preboot folder UUID into macOS entry in refind.conf configuration file
     sed "s/\$PREBOOT_UUID/$PREBOOT_UUID/g" "$REFIND_SRC_DIR/refind.conf" \
         > "$new_refind/refind.conf"
@@ -122,19 +123,18 @@ install_refind() {
     grep -q "$PREBOOT_UUID" "$new_refind/refind.conf" \
         || { echo "[ FAIL ]  macOS entry not filled in"; exit 1; }
     # check for existing rEFInd installation and created backup if one is found
-    echo "[ INFO ]  Checking for existing rEFInd install..."
     if [[ -d "$REFIND_DST_PATH" ]]; then
         mv "$REFIND_DST_PATH" "$REFIND_DST_PATH.bak-$STAMP"
-        echo "[ INFO ]  Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
+        echo "[ INFO ] Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
         HAD_OLD=1
     fi
     SWAPPED=1
     # move rEFInd from temporary install location to final install location
     mv "$new_refind" "$REFIND_DST_PATH"
-    echo "[  OK  ]  rEFInd installed to $REFIND_SRC_DIR"
+    echo "[  OK  ]  rEFInd installed"
     # bless the refind_x64.efi bootloader so that Apple's firmware will actually 
     # load it on boot
-    echo "[ INFO ]  Blessing $REFIND_DST_PATH/refind_x64.efi so macOS will boot it..."
+    echo "[ INFO ]  Blessing $REFIND_DST_PATH/refind_x64.efi..."
     bless --mount "$EFI_MNT_PATH" --setBoot \
         --file "$REFIND_DST_PATH/refind_x64.efi" --shortform
     echo "[  OK  ]  refind_x64.efi blessed. Restart to test rEFInd installation"
@@ -166,10 +166,10 @@ switch_gpu
 exit 0
 
 
-# useful commands
+# command -v diskutil bless sed grep date dirname cp mv mkdir
 # diskutil list internal
-# diskutil info disk1s1 | grep "Volume Group"
+# diskutil info disk1s5 | grep "Volume Group"
+# diskutil mount disk1s2
 # diskutil info disk1s2 | grep "Mount Point"
 # ls -l <mount point>
 # ls <mount point>/*/System/Library/CoreServices/boot.efi
-# bless --mount "<EFI_MNT_PATH>" --setBoot --file "<REFIND_PATH>/refind_x64.efi" --shortform
