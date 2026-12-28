@@ -115,7 +115,7 @@ install_refind() {
     local new_refind="$REFIND_DST_PATH.new-$STAMP"
     # install/copy rEFInd to temporary install path
     cp -R "$REFIND_SRC_DIR" "$new_refind"
-    echo "[  OK  ]  Temporarily copied $REFIND_SRC_DIR to $new_refind"
+    echo "[ INFO ]  Temporarily installed $REFIND_SRC_DIR to $new_refind"
     # insert Preboot folder UUID into macOS entry in refind.conf configuration file
     sed "s/\$PREBOOT_UUID/$PREBOOT_UUID/g" "$REFIND_SRC_DIR/refind.conf" \
         > "$new_refind/refind.conf"
@@ -123,15 +123,16 @@ install_refind() {
     grep -q "$PREBOOT_UUID" "$new_refind/refind.conf" \
         || { echo "[ FAIL ]  macOS entry not filled in"; exit 1; }
     # check for existing rEFInd installation and created backup if one is found
+    echo "[ INFO ]  Checking for existing rEFInd install..."
     if [[ -d "$REFIND_DST_PATH" ]]; then
         mv "$REFIND_DST_PATH" "$REFIND_DST_PATH.bak-$STAMP"
-        echo "[ INFO ] Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
+        echo "[ INFO ]  Previous rEFInd install found. Backup created at $REFIND_DST_PATH.bak-$STAMP"
         HAD_OLD=1
     fi
     SWAPPED=1
     # move rEFInd from temporary install location to final install location
     mv "$new_refind" "$REFIND_DST_PATH"
-    echo "[  OK  ]  rEFInd installed"
+    echo "[  OK  ]  rEFInd installed to $REFIND_SRC_DIR"
     # bless the refind_x64.efi bootloader so that Apple's firmware will actually 
     # load it on boot
     echo "[ INFO ]  Blessing $REFIND_DST_PATH/refind_x64.efi..."
@@ -166,10 +167,10 @@ switch_gpu
 exit 0
 
 
-# command -v diskutil bless sed grep date dirname cp mv mkdir
+# useful commands
 # diskutil list internal
-# diskutil info disk1s5 | grep "Volume Group"
-# diskutil mount disk1s2
-# diskutil info disk1s2 | grep "Mount Point"
-# ls -l <mount point>
+# diskutil mount <disk>
+# diskutil info <'Macintosh HD' disk> | grep "Volume Group"
+# diskutil info <EFI disk> | grep "Mount Point"
 # ls <mount point>/*/System/Library/CoreServices/boot.efi
+# bless --mount "<EFI_MNT_PATH>" --setBoot --file "<REFIND_PATH>/refind_x64.efi" --shortform
