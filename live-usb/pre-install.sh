@@ -30,7 +30,7 @@ set_max_sec() {
 get_efi_boot_order() {
     if [[ ! -s efi-before.txt ]]; then
         echo "[ INFO ]  Saving current boot order to efi-before.txt"
-        sudo efibootmgr -v | tee efi-before.txt
+        sudo efibootmgr -v | sudo tee efi-before.txt >/dev/null
     else
         echo "[ INFO ]  Keeping the boot order already saved in efi-before.txt"
     fi
