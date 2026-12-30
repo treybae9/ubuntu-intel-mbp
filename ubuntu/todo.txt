@@ -1,2 +1,0 @@
-change to console in grub.template
-efibootmgr update bootorder to include new entry

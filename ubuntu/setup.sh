@@ -90,32 +90,15 @@ install_mbpfan() {
     echo "[  OK  ]  mbpfan installed"
 }
 
-install_libinput() {
-    # libinput
-    sudo apt install git meson ninja-build libinput-dev libudev-dev
-    printf 'override-compositor=enabled\nscroll-factor=0.5\n' | sudo tee /etc/libinput.conf
-    # to edit
-    sudo nano /etc/libinput.conf
-}
-
-install_gpuswitch() {
-    # gpu-switch
-    sudo apt install git
-    (cd ~/.local && git clone https://github.com/0xbb/gpu-switch)
-    sudo install -m 755 ~/.local/gpu-switch/gpu-switch /usr/local/bin/gpu-switch
-    sudo cat /sys/kernel/debug/vgaswitcheroo/switch
-}
-
-install_extension_manager() {
-    echo "[ INFO ]  Installing Extension Manager..."
-    sudo apt install gnome-shell-extension-manager
-    echo "[  OK  ]  Extension Manager installed"
-}
-
 config_mbpfan() {
     echo "[ INFO ]  Updating configuration file..."
     local -a fan_cfgs
-    local cfg_val cfg_entry prev_entry
+    local cfg_val cfg_entry prev_entry min_temp high_temp max_temp mbpfan_conf polling_interval
+    mbpfan_conf="/etc/mbpfan.conf"
+    min_temp=60
+    high_temp=70
+    max_temp=84
+    polling_interval=5
     mapfile -t fan_cfgs < <(
         ls "/sys/devices/platform/applesmc.768/fan"* 2>/dev/null | awk '{print $1}' | grep -E 'fan[0-9]+_(min|max)' || true
     )
@@ -125,84 +108,129 @@ config_mbpfan() {
         prev_entry=$(grep -E "^$cfg_entry[[:space:]]*=[[:space:]]*[0-9]*" "$mbpfan_conf") || true
         if [[ -n "$prev_entry" ]]; then
     	    printf "[ WARN ]  Found previous config value:\t$(sed -E "s/(.*)[[:space:]]*#.*/\1/" <<< $prev_entry)\n"
-            sudo sed -iE "s/^$cfg_entry[[:space:]]*=[[:space:]]*[0-9]*/$cfg_entry = $cfg_val/" "$mbpfan_conf"
+            sudo sed -iE "s|^$cfg_entry[[:space:]]*=[[:space:]]*[0-9]*|$cfg_entry = $cfg_val|" "$mbpfan_conf"
             echo "[ WARN ]  Updated config entry: $cfg_entry = $cfg_val"
         else
-            echo "$cfg_entry = $cfg_val" | sudo tee -a "$mbpfan_conf" >/dev/null
+            echo "$cfg_entry = $cfg_val$(printf '\t\t')# cat $cfg_path" | sudo tee -a "$mbpfan_conf" >/dev/null
             echo "[ INFO ]  Added config entry: $cfg_entry = $cfg_val"
         fi
     done
-    echo "[  OK  ]  mbpfan configuration updated"
-    echo "[ INFO ]  To make additional configuration changes modify /etc/mbpfan.conf"
+    # update min_temp, high_temp, max_temp and polling_interval config values
+    sudo sed -i \
+    	-E -e "s/(low_temp = )[0-9]+/\1$min_temp/" \
+    	-E -e "s/(high_temp = )[0-9]+/\1$high_temp/" \
+    	-E -e "s/(max_temp = )[0-9]+/\1$max_temp/" \
+    	-E -e "s/(polling_interval = )[0-9]+/\1$polling_interval/" \
+    	"$mbpfan_conf"
+    echo "[  OK  ]  $mbpfan_conf updated"
+    echo "[ INFO ]  To make additional configuration changes modify $mbpfan_conf"
+    echo "[ INFO ]  Restarting mpbfan.service to apply changes..."
+    sudo systemctl restart mbpfan.service
+    echo "[  OK  ]  mbpfan configured"
 }
 
+install_gpu_switch() {
+    local gpu_switch_git local_install_path sys_install_path
+    local_install_path="$HOME/.local/gpu-switch"
+    sys_install_path="/usr/local/bin"
+    gpu_switch_git="https://github.com/0xbb/gpu-switch"
+    echo "[ INFO ]  Installing git..."
+    sudo apt install git
+    echo "[  OK  ]  git installed"
+    echo "[ INFO ]  Cloning $gpu_switch_git into $local_install_path..."
+    (cd ~/.local && git clone "$gpu_switch_git")
+    sudo install -m 755 "$local_install_path/gpu-switch" "$sys_install_path/gpu-switch"
+    echo "[  OK  ]  gpu-switch installed to $sys_install_path/gpu-switch"
+    echo "[ INFO ]  To update gpu-switch run:"
+    echo "              (cd $local_install_path && git pull && sudo install -m 755 $local_install_path/gpu-switch $sys_install_path/gpu-switch)"
+    sudo cat /sys/kernel/debug/vgaswitcheroo/switch
+}
+
+config_gpu_switch() {
+    echo "[ INFO ]  Installing gpu-switch scripts and services..."
+    sudo install -m 755 "$(pwd)/dgpu/dgpu-poweroff.sh" "/usr/local/sbin/"
+    echo "[  OK  ]  Installed dgpu-poweroff.sh to /usr/local/sbin/dgpu-poweroff.sh"
+    sudo install -m 644 "$(pwd)/dgpu/dgpu-poweroff.service" "/etc/systemd/system/"
+    echo "[  OK  ]  Installed dgpu-poweroff.service to /etc/systemd/system/dgpu-poweroff.service"
+    sudo systemctl daemon-reload
+    sudo systemctl enable dgpu-poweroff.service
+    echo "[  OK  ]  dgpu-poweroff.service enabled"
+    mkdir -p "$HOME/.local/scripts"
+    install -D -m 755 "$(pwd)/dgpu/dgpu-run.sh" "$HOME/.local/scripts/dgpu-run.sh"
+    echo "[  OK  ]  Installed dgpu-run.sh to $HOME/.local/scripts/dgpu-run.sh"
+    # add ~/.local/scripts to ~/.profile PATH
+    if [[ -z $(grep 'PATH="$HOME/.local/scripts:$PATH"' "$HOME/.profile") ]]; then
+    	tee -a "$HOME/.profile" > /dev/null <<'EOF'
+
+# personal scripts
+if [ -d "$HOME/.local/scripts" ] ; then
+    PATH="$HOME/.local/scripts:$PATH"
+fi
+EOF
+    echo "[  OK  ]  $(printf 'PATH="$HOME/.local/scripts:$PATH"') added to $HOME/.profile"
+    source "$HOME/.profile"
+    else
+        echo "[  OK  ]  $(printf 'PATH="$HOME/.local/scripts:$PATH"') already in $HOME/.profile"
+    fi
+    echo "[  OK  ]  gpu-switch scripts and services installed"
+    echo "[ INFO ]  To check active display run:"
+    echo "              sudo cat /sys/kernel/debug/vgaswitcheroo/switch"
+}
+
+config_brcm_wifi() {
+    echo "[ INFO ]  Installing brcmfmac43602-pcie.txt Broadcom wifi firmware configuration file..."
+    local brcm_git local_install_path sys_install_path mac_addr
+    local_install_path="$HOME/.local/brcm"
+    sys_install_path="/lib/firmware/brcm"
+    brcm_git="https://gist.github.com/9614c16a8ea09731a9d5e91685bd8c80.git"
+    mkdir -p "$local_install_path"
+    echo "[ INFO ]  Cloning $brcm_git into $local_install_path..."
+    (cd ~/.local && git clone "$brcm_git" "$local_install_path")
+    mac_addr=$( \
+    	ip -br link | \
+    	grep wl | \
+    	sed -E "s/(wl[a-zA-Z0-9]+)[[:space:]]*.*/\1/" | \
+    	xargs ethtool -P | \
+    	sed -E "s/Permanent address:[[:space:]]*([a-zA-Z0-9:]+)/\1/"\
+    )
+    echo "[ INFO ]  Permanent mac address: $mac_addr"
+    sed -i "s/macaddr=xx:xx:xx:xx:xx:xx/macaddr=$mac_addr/" "$local_install_path/brcmfmac43602-pcie.txt"
+    echo "[  OK  ]  brcmfmac43602-pcie.txt 'macaddr' value updated"
+    sudo install -m 644 "$local_install_path/brcmfmac43602-pcie.txt" "$sys_install_path/brcmfmac43602-pcie.txt"
+    sudo update-initramfs -u
+    echo "[  OK  ]  brcmfmac43602-pcie.txt installed to $sys_install_path/brcmfmac43602-pcie.txt"
+}
+
+config_sys_brightness() {
+    echo "[ INFO ]  Disabling dynamic brightness setting..."
+    gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled false
+    sudo systemctl mask --now iio-sensor-proxy.service
+    echo "[  OK  ]  Brightness setting is now static and will not be changed by ambient light sensor"
+}
+
+# additional optional features
+install_intel_hw_decode() {
+    sudo apt install i965-va-driver vainfo
+    ls -l /dev/dri/by-path/ | grep 00:02.0-render
+    vainfo --display drm --device /dev/dri/renderD129
+}
+
+install_libinput() {
+    # libinput
+    sudo apt install git meson ninja-build libinput-dev libudev-dev
+    printf 'override-compositor=enabled\nscroll-factor=0.5\n' | sudo tee /etc/libinput.conf
+    # to edit
+    # sudo nano /etc/libinput.conf
+}
+
+install_extension_manager() {
+    echo "[ INFO ]  Installing Extension Manager..."
+    sudo apt install gnome-shell-extension-manager
+    echo "[  OK  ]  Extension Manager installed"
+}
+
+
 # config_libinput() {
-
-# }
-
-# config_gpuswitch() {
-
-# }
-
-# config_brcm_wifi() {
-
-# }
-
-# config_sys_brightness() {
-
-# }
-
-# todo() {
-#     sudo tee /usr/local/sbin/gpu-autoswitch.sh > /dev/null <<'EOF'
-# #!/bin/bash
-# # If the AMD GPU drives the display at boot, switch firmware to Intel and reboot.
-# # Skip for one boot with kernel arg: gpu_autoswitch=off
-# set -u
-# SWITCH_FILE=/sys/kernel/debug/vgaswitcheroo/switch
-# GPU_SWITCH=/usr/local/bin/gpu-switch
-# STATE_DIR=/var/lib/gpu-autoswitch
-# FLAG="$STATE_DIR/last-attempt"
-
-# grep -qw "gpu_autoswitch=off" /proc/cmdline && { echo "Disabled."; exit 0; }
-# mkdir -p "$STATE_DIR"
-# for _ in $(seq 40); do [[ -r "$SWITCH_FILE" ]] && break; sleep 0.5; done
-# [[ -r "$SWITCH_FILE" ]] || { echo "No switch file."; exit 0; }
-
-# cat "$SWITCH_FILE"
-# active="$(awk -F: '$3 == "+" { print $2; exit }' "$SWITCH_FILE")"
-
-# case "$active" in
-#     IGD) echo "Intel GPU active. Nothing to do."; rm -f "$FLAG" ;;
-#     DIS)
-#         if [[ -n "$(find "$FLAG" -mmin -5 2>/dev/null)" ]]; then
-#             echo "Still AMD right after a switch; not rebooting again."; exit 0
-#         fi
-#         echo "AMD active. Switching to Intel and rebooting..."
-#         touch "$FLAG"; "$GPU_SWITCH" -i; sync; systemctl reboot ;;
-#     *) echo "Unknown GPU state." ;;
-# esac
-# EOF
-
-#     sudo chmod 755 /usr/local/sbin/gpu-autoswitch.sh
-
-#     sudo tee /etc/systemd/system/gpu-autoswitch.service > /dev/null <<'EOF'
-# [Unit]
-# Description=Switch to the Intel GPU at boot, rebooting if needed
-# After=sys-kernel-debug.mount systemd-modules-load.service
-# Before=display-manager.service
-
-# [Service]
-# Type=oneshot
-# ExecStart=/usr/local/sbin/gpu-autoswitch.sh
-
-# [Install]
-# WantedBy=multi-user.target
-# EOF
-#     sudo systemctl daemon-reload
-#     sudo systemctl enable gpu-autoswitch.service
-
-#     sudo systemctl start gpu-autoswitch.service
-#     journalctl -u gpu-autoswitch.service -b --no-pager
 
 # }
 
@@ -210,5 +238,9 @@ get_versions
 #lock_kernel
 #do_full_upgrade
 #do_snap_updates
-install_mbpfan
-config_mbpfan
+#install_mbpfan
+#config_mbpfan
+#install_gpu_switch
+#config_gpu_switch
+#config_sys_brightness
+config_brcm_wifi

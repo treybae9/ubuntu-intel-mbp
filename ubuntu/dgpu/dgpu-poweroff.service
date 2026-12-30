@@ -1,0 +1,17 @@
+[Unit]
+Description=Power off the unused AMD GPU
+# After gpu-manager has finished detecting GPUs, and after gpu-autoswitch if it is installed
+After=sys-kernel-debug.mount systemd-modules-load.service gpu-manager.service gpu-autoswitch.service
+Wants=sys-kernel-debug.mount
+# Before GNOME opens the GPUs
+Before=display-manager.service
+# Add dgpu_poweroff=off to the kernel options to skip this for one boot
+ConditionKernelCommandLine=!dgpu_poweroff=off
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dgpu-poweroff.sh
+TimeoutStartSec=60
+
+[Install]
+WantedBy=display-manager.service
