@@ -125,9 +125,42 @@ Don't use `bless --info` to check the result. rEFInd's author warns that it can 
 
 4. If a second Ubuntu should stay bootable from rEFInd, add `internal` to `scanfor` in `refind.conf.template`.
 
+### Add the boot options to the live USB
+
+The live USB needs the same workarounds as the installed system. They only last for one boot, so add them each time you start it.
+
+1. Choose the live USB from rEFInd's menu.
+2. In the USB's GRUB menu, highlight **Try or Install Ubuntu** and press **e**.
+3. Find the line that starts with `linux`. Add these options before the `---`, or at the end of the line if there isn't one:
+
+   | Version | Options |
+   |---|---|
+   | 26.04 | `intel_iommu=off libata.force=max_sec=2560 radeon.si_support=1 amdgpu.si_support=0` |
+   | 24.04 | `intel_iommu=off radeon.si_support=1 amdgpu.si_support=0` |
+
+4. Press **Ctrl + X** or **F10** to start.
+5. In the live session, check that the options are there:
+
+   ```bash
+   cat /proc/cmdline
+   ```
+
+Once the display has been moved to the Intel GPU (step 6 of `setup.sh`), 24.04 should start normally from rEFInd without safe graphics. An NVRAM reset clears that setting.
+
+#### Alternative: safe graphics
+
+If you'd rather not type the options, or the screen still stays black or white, choose **Ubuntu (safe graphics)** in the USB's GRUB menu instead. This has worked on this Mac with both 24.04 and 26.04. The display may be slower or use a lower resolution, which is fine for installing.
+
+Safe graphics doesn't limit SSD writes. On 26.04, do one of these:
+
+- Highlight **Ubuntu (safe graphics)**, press **e**, and add `libata.force=max_sec=2560` to the `linux` line.
+- Or run `pre-install.sh` before opening the installer, and before mounting or changing anything on the internal SSD.
+
+Whichever way you start it, still run `pre-install.sh` as described below. It confirms the SSD limit before the installer writes anything.
+
 ### Install
 
-1. Start the live USB **from rEFInd's menu**. If the Intel GPU is already set as the default, starting it from the Option key menu can give a black screen.
+1. Start the live USB **from rEFInd's menu** with the [boot options above](#add-the-boot-options-to-the-live-usb), or with safe graphics. If the Intel GPU is already set as the default, starting it from the Option key menu can give a black screen.
 
 2. Confirm that the internal SSD is `sda`, because `pre-install.sh` assumes it:
 
@@ -371,7 +404,7 @@ ls <mount point>
 
 **Black screen in Ubuntu or the live USB**
 
-Make sure it was started from rEFInd, which makes the Intel GPU visible. If nothing displays, reset the NVRAM by holding **Command + Option + P + R** at startup. This also clears the Intel GPU setting and the rEFInd bless, so both need to be set again.
+Make sure it was started from rEFInd, which makes the Intel GPU visible. For the live USB, also check the [boot options](#add-the-boot-options-to-the-live-usb) or use safe graphics. If nothing displays, reset the NVRAM by holding **Command + Option + P + R** at startup. This also clears the Intel GPU setting and the rEFInd bless, so both need to be set again.
 
 **`post-install.sh`: "Expected exactly one macOS Preboot UUID"**
 
