@@ -11,7 +11,7 @@ Setup has three stages:
 
 1. [macOS Recovery](#stage-1-install-refind-from-macos-recovery): install rEFInd.
 2. [Live USB](#stage-2-install-ubuntu-from-the-live-usb): install Ubuntu and configure its boot options.
-3. [Installed Ubuntu](#stage-3-finish-the-setup-in-ubuntu): run `setup.sh` for the kernel, Wi-Fi, GPU, fans, video and brightness.
+3. [Installed Ubuntu](#stage-3-finish-the-setup-in-ubuntu): run `ubuntu-setup.sh` for the kernel, Wi-Fi, GPU, fans, video and brightness.
 
 ## Hardware problems and workarounds
 
@@ -21,6 +21,7 @@ Setup has three stages:
 | `amdgpu` crashes at boot on the Radeon R9 M370X (GCN 1.0) | `radeon.si_support=1 amdgpu.si_support=0` |
 | DMAR faults from the AMD GPU cause white screens | `intel_iommu=off` |
 | The firmware hides the Intel GPU from anything except macOS | `spoof_osx_version` in `refind.conf` |
+| Starting macOS switches the Mac back to the AMD GPU | Run step 6 of `ubuntu-setup.sh` again |
 | The AMD GPU stays powered while unused | `dgpu-poweroff.service` |
 | The Broadcom `wl` driver breaks Wi-Fi | Use the built-in `brcmfmac` driver. Never install `bcmwl-kernel-source` or `broadcom-sta-dkms` |
 | The light sensor changes the restored display brightness | Mask `iio-sensor-proxy` |
@@ -39,25 +40,25 @@ Setup has three stages:
 
 ```
 osx/
-├── osx-install-refind.sh             # run in macOS Recovery
-└── refind/refind-0.14.2/             # rEFInd, ext4 driver, theme, macOS-only refind.conf
+├── osx-setup.sh                     # run in macOS Recovery
+└── refind/refind-0.14.2/            # rEFInd, ext4 driver, theme, macOS-only refind.conf
 
 live-usb/
-├── pre-install.sh                    # run first, in the live session
-├── post-install.sh                   # started by pre-install.sh, or run by hand
-├── efi-before.txt                    # generated: EFI boot entries before the install
+├── live-usb-setup.sh                # run first, in the live session
+├── post-install.sh                  # started by live-usb-setup.sh, or run by hand
+├── efi-before.txt                   # generated: EFI boot entries before the install
 └── config/
-    ├── grub.template                 # becomes /etc/default/grub
-    ├── refind.conf.template          # becomes EFI/refind/refind.conf
-    └── refind_linux.conf.template    # becomes /boot/refind_linux.conf
+    ├── grub.template                # becomes /etc/default/grub
+    ├── refind.conf.template         # becomes EFI/refind/refind.conf
+    └── refind_linux.conf.template   # becomes /boot/refind_linux.conf
 
 ubuntu/
-├── setup.sh                          # runs all the Ubuntu steps, and resumes after restarts
-├── .setup.step                       # generated: progress of setup.sh
+├── ubuntu-setup.sh                  # runs all the Ubuntu steps, and resumes after restarts
+├── .setup.step                      # generated: progress of ubuntu-setup.sh
 └── dgpu/
-    ├── dgpu-poweroff.sh              # turns the AMD GPU off when it is idle
-    ├── dgpu-poweroff.service         # runs the script above at boot
-    └── dgpu-run.sh                   # runs one app on the AMD GPU
+    ├── dgpu-poweroff.sh             # turns the AMD GPU off when it is idle
+    ├── dgpu-poweroff.service        # runs the script above at boot
+    └── dgpu-run.sh                  # runs one app on the AMD GPU
 ```
 
 `efi-before.txt` and `.setup.step` are specific to each install, so keep them out of version control.
@@ -82,17 +83,20 @@ Before starting, check that `refind/refind-0.14.2` contains `refind_x64.efi`, `r
 
    ```bash
    cd "/Volumes/<USB name>/<folder>/osx"
-   bash ./osx-install-refind.sh <efi> <preboot> <macos>
-   # example: bash ./osx-install-refind.sh disk0s1 disk1s2 disk1s5
+   bash ./osx-setup.sh <efi> <preboot> <macos>
+   # example: bash ./osx-setup.sh disk0s1 disk1s2 disk1s5
    ```
 
-4. Wait for "rEFInd installed and blessed", then restart and check that macOS starts from rEFInd.
+4. Wait for "refind_x64.efi blessed" and "Intel GPU set as the default GPU", then restart. Check that rEFInd appears.
+
+5. Go straight on to the live USB. Starting macOS first [switches the Mac back to the AMD GPU](#display-on-the-intel-gpu). If you do start macOS, or the GPU step gave a warning, use safe graphics for the live USB.
 
 The script:
 
 - finds the Preboot folder that matches the macOS volume group, keeping its exact case
 - replaces an existing rEFInd, keeping the old copy as `refind.bak-<date>`
 - puts the old copy back if blessing fails
+- sets the Intel GPU as the default. If only this step fails, the rEFInd install is kept
 
 Don't use `bless --info` to check the result. rEFInd's author warns that it can corrupt data on some disks.
 
@@ -145,7 +149,7 @@ The live USB needs the same workarounds as the installed system. They only last 
    cat /proc/cmdline
    ```
 
-Once the display has been moved to the Intel GPU (step 6 of `setup.sh`), 24.04 should start normally from rEFInd without safe graphics. An NVRAM reset clears that setting.
+While the Intel GPU is the default, 24.04 should start normally from rEFInd without safe graphics. `osx-setup.sh` sets this, but starting macOS or resetting the NVRAM undoes it. 26.04 needs the options or safe graphics either way.
 
 #### Alternative: safe graphics
 
@@ -154,15 +158,15 @@ If you'd rather not type the options, or the screen still stays black or white, 
 Safe graphics doesn't limit SSD writes. On 26.04, do one of these:
 
 - Highlight **Ubuntu (safe graphics)**, press **e**, and add `libata.force=max_sec=2560` to the `linux` line.
-- Or run `pre-install.sh` before opening the installer, and before mounting or changing anything on the internal SSD.
+- Or run `live-usb-setup.sh` before opening the installer, and before mounting or changing anything on the internal SSD.
 
-Whichever way you start it, still run `pre-install.sh` as described below. It confirms the SSD limit before the installer writes anything.
+Whichever way you start it, still run `live-usb-setup.sh` as described below. It confirms the SSD limit before the installer writes anything.
 
 ### Install
 
 1. Start the live USB **from rEFInd's menu** with the [boot options above](#add-the-boot-options-to-the-live-usb), or with safe graphics. If the Intel GPU is already set as the default, starting it from the Option key menu can give a black screen.
 
-2. Confirm that the internal SSD is `sda`, because `pre-install.sh` assumes it:
+2. Confirm that the internal SSD is `sda`, because `live-usb-setup.sh` assumes it:
 
    ```bash
    lsblk -o NAME,SIZE,FSTYPE,UUID,MODEL
@@ -171,7 +175,7 @@ Whichever way you start it, still run `pre-install.sh` as described below. It co
 3. Connect to Wi-Fi if you want the installer updated, close the installer if it opened by itself, and run this from `live-usb` **without** `sudo`:
 
    ```bash
-   ./pre-install.sh
+   ./live-usb-setup.sh
    ```
 
 4. In the installer:
@@ -196,7 +200,7 @@ If `post-install.sh` can't find the new install, pass the partitions yourself:
 
 ### What the scripts do
 
-**`pre-install.sh`** limits the SSD write size, saves the EFI boot entries, tries to update the installer, turns networking off, opens the installer and then offers to run `post-install.sh`.
+**`live-usb-setup.sh`** limits the SSD write size, saves the EFI boot entries, tries to update the installer, turns networking off, opens the installer and then offers to run `post-install.sh`.
 
 **`post-install.sh`** finds and mounts the new install, checks its versions, writes the GRUB and rEFInd configuration, holds the HWE kernel packages and compares the EFI boot order. If a step fails, it restores the GRUB and rEFInd files it changed. A kernel hold that was already set is not undone.
 
@@ -221,7 +225,7 @@ The kernel options are set in `update_grub()` in `post-install.sh`. rEFInd only 
 Start Ubuntu **from rEFInd**, connect to the internet, and run this from the `ubuntu` folder **without** `sudo`:
 
 ```bash
-./setup.sh
+./ubuntu-setup.sh
 ```
 
 Press **Enter** to run every remaining step in order. The script asks before each restart. Afterwards, run it again and press **Enter** to carry on where it stopped. A fresh install takes about five restarts.
@@ -254,7 +258,20 @@ Read apt's list before confirming the removal. It must not include `linux-generi
 
 ### Display on the Intel GPU
 
-The choice is stored in the Mac's NVRAM, so it survives a reinstall but not an NVRAM reset. To redo it, run step 6 again.
+The choice is stored in the Mac's NVRAM. `osx-setup.sh` sets it from Recovery, so step 6 often only confirms it.
+
+**Starting macOS always switches it back to the AMD GPU**, and so does an NVRAM reset. Ubuntu then uses the AMD GPU for the display, and `dgpu-poweroff.service` leaves that GPU on. After using macOS, start Ubuntu from rEFInd and run step 6 again, or:
+
+```bash
+sudo gpu-switch -i
+sudo reboot
+```
+
+To check which GPU is in use, look for the `+`. It should be on the `IGD` line:
+
+```bash
+sudo cat /sys/kernel/debug/vgaswitcheroo/switch
+```
 
 If the script says that both GPUs are not visible, Ubuntu wasn't started from rEFInd.
 
@@ -321,7 +338,7 @@ gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled true
 
 ### Optional: stop Bluetooth power-saving errors
 
-`setup.sh` doesn't do this. It's only needed if Bluetooth drops out, or if `usb 1-8: Failed to suspend device, error -110` bothers you:
+`ubuntu-setup.sh` doesn't do this. It's only needed if Bluetooth drops out, or if `usb 1-8: Failed to suspend device, error -110` bothers you:
 
 ```bash
 echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb.conf
@@ -329,7 +346,7 @@ echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb.conf
 
 ### Remove the backups
 
-`setup.sh` doesn't do this yet. Once Ubuntu, GRUB and macOS all start from rEFInd, delete:
+`ubuntu-setup.sh` doesn't do this yet. Once Ubuntu, GRUB and macOS all start from rEFInd, delete:
 
 - `/etc/default/grub.bak`
 - `/boot/grub/grub.cfg.bak`
@@ -420,7 +437,7 @@ The install media is probably a newer point release, or the installer was online
 
 **No network in the live session**
 
-`pre-install.sh` turns it off. Turn it back on with:
+`live-usb-setup.sh` turns it off. Turn it back on with:
 
 ```bash
 nmcli networking on
