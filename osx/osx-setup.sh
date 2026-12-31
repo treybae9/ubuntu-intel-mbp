@@ -18,7 +18,7 @@ fi
 # set script variables
 EFI_DISK="$1"       # e.g. disk0s1
 PREBOOT_DISK="$2"   # e.g. disk1s2
-MACOS_DISK="$3"     # e.g. disk1, the one named Macintosh HD
+MACOS_DISK="$3"     # e.g. disk1s1, the one named Macintosh HD
 echo "[ INFO ]  EFI disk: $EFI_DISK"
 echo "[ INFO ]  Preboot disk: $PREBOOT_DISK"
 echo "[ INFO ]  Macintosh HD disk: $MACOS_DISK"
@@ -83,7 +83,7 @@ mount_efi() {
 # the macOS rEFInd entry
 find_preboot_uuid() {
     local pb_mnt mhd_group dir fmt_name
-    mdh_group="$(diskutil info "$MACOS_DISK" | sed -n 's/^ *APFS Volume Group: *\([0-9A-Fa-f-]*\).*/\1/p')"
+    mhd_group="$(diskutil info "$MACOS_DISK" | sed -n 's/^ *APFS Volume Group: *\([0-9A-Fa-f-]*\).*/\1/p')"
     [[ -n "$mhd_group" ]] || { echo "[ FAIL ]  No APFS Volume Group found for $MACOS_DISK"; exit 1; }
     pb_mnt="$(mount_volume "$PREBOOT_DISK")"
     echo "[ INFO ]  Mounted $PREBOOT_DISK at $pb_mnt"
@@ -92,7 +92,7 @@ find_preboot_uuid() {
     shopt -s nocasematch
     for dir in "$pb_mnt"/*/; do
         fmt_name="${dir%/}"
-        fmt_name="${name##*/}"
+        fmt_name="${fmt_name##*/}"
         if [[ "$fmt_name" == "$mhd_group" && -f "$dir/System/Library/CoreServices/boot.efi" ]]; then
             PREBOOT_UUID="$fmt_name"
         fi
@@ -114,6 +114,7 @@ install_refind() {
     # temporay install path for rEFInd
     local new_refind="$REFIND_DST_PATH.new-$STAMP"
     # install/copy rEFInd to temporary install path
+    mkdir -p "$EFI_MNT_PATH/EFI"
     cp -R "$REFIND_SRC_DIR" "$new_refind"
     echo "[ INFO ]  Temporarily installed $REFIND_SRC_DIR to $new_refind"
     # insert Preboot folder UUID into macOS entry in refind.conf configuration file
@@ -132,7 +133,7 @@ install_refind() {
     SWAPPED=1
     # move rEFInd from temporary install location to final install location
     mv "$new_refind" "$REFIND_DST_PATH"
-    echo "[  OK  ]  rEFInd installed to $REFIND_SRC_DIR"
+    echo "[  OK  ]  rEFInd installed to $REFIND_DST_PATH"
     # bless the refind_x64.efi bootloader so that Apple's firmware will actually 
     # load it on boot
     echo "[ INFO ]  Blessing $REFIND_DST_PATH/refind_x64.efi..."
@@ -147,6 +148,7 @@ install_refind() {
 switch_gpu() {
     if nvram fa4ce28d-b62f-4c99-9cc3-6815686e30f9:gpu-power-prefs=%01%00%00%00; then
         echo "[  OK  ]  Intel GPU set as the default GPU"
+        echo "[ WARN ]  26.04 live USBs still need the boot options in the README, or Safe Graphics"
     else
         echo "[ WARN ]  Could not set the Intel GPU" 
         echo "          You will need to boot into Safe Graphics for live install"
@@ -155,6 +157,7 @@ switch_gpu() {
         echo "               2. Press the down arrow key"
         echo "               3. Press enter"
     fi
+    echo "[ WARN ]  Starting macOS switches back to the AMD GPU, so boot the live USB next"
 }
 
 
