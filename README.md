@@ -1,9 +1,9 @@
-> **Warning:** These scripts worked with my MBP 11,5, but they may not work with your Intel MBP. Be sure to backup anything you don’t want to lose. 
-
-Note: All the README files were AI generated and contain some inaccuracies.
-    All code was handwritten by me, though AI was sourced in solving some of the problems encountered.
-
 # macOS + Ubuntu on a MacBook Pro 11,5
+
+> [!WARNING]
+> **Use these scripts at your own risk.** The entire suite has worked on my MacBook Pro 11,5, but that does not mean it will work on your setup.
+>
+> The scripts change boot files, firmware settings and kernel packages on a disk that also holds macOS. A mistake or a hardware difference could leave a system unable to start, or cost you data. **Back up anything you don't want to lose to another drive before you begin**, including macOS, any existing Linux install and the `EFI/refind` folder.
 
 Scripts and notes for running macOS Monterey and Ubuntu 26.04 side by side on a Mid-2015 15" MacBook Pro (MacBookPro11,5), with rEFInd as the boot manager.
 
@@ -11,9 +11,7 @@ Setup has three stages:
 
 1. [macOS Recovery](#stage-1-install-refind-from-macos-recovery): install rEFInd.
 2. [Live USB](#stage-2-install-ubuntu-from-the-live-usb): install Ubuntu and configure its boot options.
-3. [Installed Ubuntu](#stage-3-finish-the-setup-in-ubuntu): kernel track, Wi-Fi, GPU, fans, video and brightness.
-
-> **Warning:** These scripts change boot configuration on a disk that also holds macOS. Back up both systems and `EFI/refind` to another drive first.
+3. [Installed Ubuntu](#stage-3-finish-the-setup-in-ubuntu): run `setup.sh` for the kernel, Wi-Fi, GPU, fans, video and brightness.
 
 ## Hardware problems and workarounds
 
@@ -54,12 +52,15 @@ live-usb/
     └── refind_linux.conf.template    # becomes /boot/refind_linux.conf
 
 ubuntu/
-├── dgpu-poweroff.sh                  # turns the AMD GPU off when it is idle
-├── dgpu-poweroff.service             # runs the script above at boot
-└── dgpu-run                          # runs one app on the AMD GPU
+├── setup.sh                          # runs all the Ubuntu steps, and resumes after restarts
+├── .setup.step                       # generated: progress of setup.sh
+└── dgpu/
+    ├── dgpu-poweroff.sh              # turns the AMD GPU off when it is idle
+    ├── dgpu-poweroff.service         # runs the script above at boot
+    └── dgpu-run.sh                   # runs one app on the AMD GPU
 ```
 
-`efi-before.txt` is specific to each install, so keep it out of version control.
+`efi-before.txt` and `.setup.step` are specific to each install, so keep them out of version control.
 
 ---
 
@@ -184,84 +185,54 @@ The kernel options are set in `update_grub()` in `post-install.sh`. rEFInd only 
 
 ## Stage 3: Finish the setup in Ubuntu
 
-### Move to the standard kernel track
-
-The hold set by `post-install.sh` also blocks kernel security updates. Install the standard kernel package:
+Start Ubuntu **from rEFInd**, connect to the internet, and run this from the `ubuntu` folder **without** `sudo`:
 
 ```bash
-sudo apt update && sudo apt install linux-generic
-apt-mark showhold
+./setup.sh
 ```
 
-Restart and check `uname -r`. Then release and remove the held packages. On 26.04 these were:
+Press **Enter** to run every remaining step in order. The script asks before each restart. Afterwards, run it again and press **Enter** to carry on where it stopped. A fresh install takes about five restarts.
 
-```bash
-sudo apt-mark unhold linux-headers-generic-hwe-26.04 linux-image-generic-hwe-26.04
-sudo apt remove linux-headers-generic-hwe-26.04 linux-image-generic-hwe-26.04
-```
+You can also type a step's number to run just that step, including one that is already done. Progress is saved in `.setup.step`; delete that file to start over. If a step fails, the script stops and tries that step again next time.
 
-Read apt's removal list before confirming. It must not include `linux-generic` or the running kernel.
+| # | Step | What it does | Restart |
+|---|---|---|---|
+| 0 | `lock_kernel` | Installs `linux-generic`, then removes the HWE kernel packages | Yes |
+| 1 | `do_full_upgrade` | Upgrades all packages | Yes |
+| 2 | `do_snap_updates` | Updates snap apps | Yes |
+| 3 | `install_mbpfan` | Installs fan control | |
+| 4 | `config_mbpfan` | Sets the fan speeds and temperatures | |
+| 5 | `install_gpu_switch` | Installs [gpu-switch](https://github.com/0xbb/gpu-switch) | |
+| 6 | `use_intel_gpu` | Moves the display to the Intel GPU | If it wasn't already |
+| 7 | `config_gpu_switch` | Installs the AMD GPU service and `dgpu-run.sh` | |
+| 8 | `config_sys_brightness` | Turns off automatic brightness | |
+| 9 | `config_brcm_wifi` | Installs the Wi-Fi settings file | Yes |
+| 10 | `install_intel_hw_decode` | Installs hardware video decoding | |
 
-### Add the Wi-Fi settings file
+When it finishes, run the [health check](#health-check).
 
-The Broadcom BCM43602 works better with a settings file that Ubuntu doesn't include. This setup uses [MikeRatcliffe's version](https://gist.github.com/MikeRatcliffe/9614c16a8ea09731a9d5e91685bd8c80).
+The rest of this section explains the steps that need some background.
 
-1. Note this Mac's own Wi-Fi address **before** installing the file:
+### Kernel
 
-   ```bash
-   ip -br link | grep wl
-   ethtool -P <wifi interface>
-   ```
+`post-install.sh` puts the HWE kernel packages on hold so they can't bring in an untested kernel. That also blocks security updates, so `lock_kernel` moves to the standard kernel track. It stays on the tested series and still gets security updates.
 
-2. Download the file as `brcmfmac43602-pcie.txt`, and set its `macaddr=` line to that address.
+Read apt's list before confirming the removal. It must not include `linux-generic` or the running kernel. If you decline, the packages stay on hold and the step runs again next time.
 
-3. Install it and restart:
+### Display on the Intel GPU
 
-   ```bash
-   sudo install -m 644 brcmfmac43602-pcie.txt /lib/firmware/brcm/
-   sudo update-initramfs -u
-   ```
+The choice is stored in the Mac's NVRAM, so it survives a reinstall but not an NVRAM reset. To redo it, run step 6 again.
 
-4. Check that the right driver is in use. It should be `brcmfmac`:
+If the script says that both GPUs are not visible, Ubuntu wasn't started from rEFInd.
 
-   ```bash
-   lspci -k -s 04:00.0 | grep driver
-   ```
+Don't use `apple_gmux.force_igd=y`, and don't write `IGD` to `/sys/kernel/debug/vgaswitcheroo/switch` on a running system. Both gave a black screen on this Mac.
 
-Don't commit a copy that contains your real `macaddr`. A few `brcmfmac ... error -2` lines will remain in the log and are harmless.
+### AMD GPU
 
-### Use the Intel GPU for the display
-
-[gpu-switch](https://github.com/0xbb/gpu-switch) stores the choice in the Mac's NVRAM, so it survives a reinstall but not an NVRAM reset:
-
-```bash
-sudo gpu-switch -i
-```
-
-Restart, then check that `IGD` has the `+`:
-
-```bash
-sudo cat /sys/kernel/debug/vgaswitcheroo/switch
-```
-
-Don't use `apple_gmux.force_igd=y`, and don't write `IGD` to the switch file on a running system. Both gave a black screen on this Mac.
-
-### Turn the AMD GPU off at boot
-
-From the `ubuntu` folder:
-
-```bash
-sudo install -m 755 dgpu-poweroff.sh /usr/local/sbin/
-sudo install -m 644 dgpu-poweroff.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable dgpu-poweroff.service
-```
-
-The service runs after `gpu-manager` and before the login screen. It leaves the GPU on if the display isn't on the Intel GPU, the drivers aren't ready, or a program is using the AMD GPU. After a restart, `DIS` should show `Off`:
+`dgpu-poweroff.service` turns the AMD GPU off at each boot, after `gpu-manager` and before the login screen. It leaves the GPU on if the display isn't on the Intel GPU, the drivers aren't ready, or a program is using it. To see what it did:
 
 ```bash
 journalctl -b -u dgpu-poweroff.service
-sudo cat /sys/kernel/debug/vgaswitcheroo/switch
 ```
 
 To skip it for one boot, add `dgpu_poweroff=off` to the kernel options in rEFInd (highlight Ubuntu and press **F2** twice).
@@ -271,76 +242,53 @@ While the AMD GPU is off:
 - GNOME's "Launch using Discrete Graphics Card" can't use it.
 - External monitors may not be detected.
 
-To run one app on it, use `dgpu-run`. It turns the GPU on, then off again when the app closes:
+To run one app on it, use `dgpu-run.sh`. It turns the GPU on, then off again when the app closes:
 
 ```bash
-install -D -m 755 dgpu-run ~/.local/scripts/dgpu-run
-~/.local/scripts/dgpu-run glxinfo -B
+dgpu-run.sh glxinfo -B
 ```
 
-`glxinfo` comes from the `mesa-utils` package. The renderer line should include `verde`.
+`glxinfo` comes from the `mesa-utils` package. The renderer line should include `verde`. Log out and back in after step 7 if the command isn't found.
 
 Run only one app at a time this way. The AMD GPU supports OpenGL here, but not Vulkan. Automatic power management (`DynPwr`/`DynOff`) isn't available, because the `radeon` driver doesn't support it on Macs.
 
-### Set up fan control
+### Fans
 
-`mbpfan` controls the fans based on temperature:
+`config_mbpfan` reads the fan speed limits from the Mac and sets these values in `/etc/mbpfan.conf`:
 
-```bash
-sudo apt install mbpfan
-sudo nano /etc/mbpfan.conf
-```
+| Setting | Value | Meaning |
+|---|---|---|
+| `min_fan1_speed`, `max_fan1_speed` | 2160, 6156 | Limits for fan 1 (RPM) |
+| `min_fan2_speed`, `max_fan2_speed` | 2000, 5700 | Limits for fan 2 (RPM) |
+| `low_temp` | 60 °C | Below this, fans run at minimum speed |
+| `high_temp` | 70 °C | Above this, fan speed gradually increases |
+| `max_temp` | 84 °C | Above this, fans run at maximum speed |
+| `polling_interval` | 5 | Seconds between checks |
 
-Settings for this model:
+To use other temperatures, change them in `config_mbpfan` or edit `/etc/mbpfan.conf` and restart the service. Running step 4 again overwrites edits made by hand.
 
-```ini
-[general]
-min_fan1_speed = 2160
-max_fan1_speed = 6156
-min_fan2_speed = 2000
-max_fan2_speed = 5700
-low_temp = 60           # below this, fans run at minimum speed
-high_temp = 70          # above this, fan speed gradually increases
-max_temp = 84           # above this, fans run at maximum speed
-polling_interval = 5    # seconds between checks
-```
+### Wi-Fi
 
-Temperatures are in °C. The fan limits come from the Mac itself:
+The Broadcom BCM43602 works better with a settings file that Ubuntu doesn't include. `config_brcm_wifi` downloads [MikeRatcliffe's version](https://gist.github.com/MikeRatcliffe/9614c16a8ea09731a9d5e91685bd8c80), fills in this Mac's own Wi-Fi address and installs it.
 
-```bash
-grep . /sys/devices/platform/applesmc.768/fan*_{min,max}
-```
+The copy in `~/.local/brcm` contains that address, so don't publish it. A few `brcmfmac ... error -2` lines will remain in the log and are harmless.
 
-Apply the settings and check that the service is running:
+### Brightness
+
+This turns automatic brightness off. Without it, the login screen follows the light sensor and overrides the level restored at startup. To undo it:
 
 ```bash
-sudo systemctl enable mbpfan
-sudo systemctl restart mbpfan
-systemctl status mbpfan
+sudo systemctl unmask iio-sensor-proxy.service
+gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled true
 ```
 
-### Enable hardware video decoding
+### Video decoding
 
-```bash
-sudo apt install i965-va-driver vainfo
-ls -l /dev/dri/by-path/ | grep 00:02.0-render
-vainfo --display drm --device /dev/dri/renderD129
-```
-
-Use the device shown by the second command. The `iHD` driver fails first, which is expected. This helps with H.264, but not VP9, AV1 or HEVC.
-
-### Keep brightness across restarts
-
-```bash
-gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled false
-sudo systemctl mask --now iio-sensor-proxy.service
-```
-
-Run the first command as your normal user. This turns automatic brightness off. Without it, the login screen follows the light sensor and overrides the restored level.
+`vainfo` should list profiles that include `VAProfileH264`. The `iHD` driver fails first, which is expected. This helps with H.264, but not VP9, AV1 or HEVC.
 
 ### Optional: stop Bluetooth power-saving errors
 
-Only needed if Bluetooth drops out, or if `usb 1-8: Failed to suspend device, error -110` bothers you:
+`setup.sh` doesn't do this. It's only needed if Bluetooth drops out, or if `usb 1-8: Failed to suspend device, error -110` bothers you:
 
 ```bash
 echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb.conf
@@ -348,7 +296,7 @@ echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb.conf
 
 ### Remove the backups
 
-Once Ubuntu, GRUB and macOS all start from rEFInd, delete:
+`setup.sh` doesn't do this yet. Once Ubuntu, GRUB and macOS all start from rEFInd, delete:
 
 - `/etc/default/grub.bak`
 - `/boot/grub/grub.cfg.bak`
