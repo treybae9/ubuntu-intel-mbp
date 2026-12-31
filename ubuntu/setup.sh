@@ -1,3 +1,8 @@
+#!/bin/bash
+
+# sudo check
+if (( EUID == 0 )); then echo "Run this without sudo"; exit 1; fi
+
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -22,6 +27,16 @@ get_versions() {
     echo "[ INFO ]  Installed kernel version: $KERNEL_VER"
 }
 
+check_next_kernel() {
+    local next_kernel
+    next_kernel="$(readlink /boot/vmlinuz | sed 's/.*vmlinuz-//')"
+    if [[ "$next_kernel" != "$KERNEL_MINOR".* ]]; then
+        echo "[ FAIL ]  The next boot would use kernel $next_kernel, not $KERNEL_MINOR"
+        exit 1
+    fi
+    echo "[  OK  ]  The next boot will use kernel $next_kernel"
+}
+
 lock_kernel() {
     local -a hwe_pkgs
     # update repos
@@ -33,25 +48,17 @@ lock_kernel() {
     # find all installed HWE kernel packages
     echo "[ INFO ]  Locating installed HWE linux kernel packages for removal..."
     mapfile -t hwe_pkgs < <(
-        dpkg -l 'linux-*hwe*' 2>/dev/null | awk '/^hi/ {print $2}' | grep -E 'linux-.*-hwe-[0-9]+\.[0-9]+' || true
+        dpkg -l 'linux-*hwe*' 2>/dev/null | awk '/^[hi]i/ {print $2}' | grep -E 'linux-.*-hwe-[0-9]+\.[0-9]+' || true
     )
     # unhold and remove each installed HWE package
     if (( ${#hwe_pkgs[@]} )); then
         echo "[ INFO ]  HWE kernel packages to remove:"
         printf "\t      %s\n" "${hwe_pkgs[@]}"
         read -rp "Press Enter to continue with removal of HWE kernel packages (Ctrl+C to stop) "
-        for pkg in "${hwe_pkgs[@]}"; do
-            echo "[ INFO ]  Unholding $pkg..."
-            sudo apt-mark unhold "$pkg"
-            echo "[ INFO ]  Removing $pkg..."
-            sudo apt remove "$pkg"
-            echo "[  OK  ]  $pkg removed"
-        done
+        sudo apt remove --allow-change-held-packages "${hwe_pkgs[@]}"
+        sudo apt-mark unhold "${hwe_pkgs[@]}"
         echo "[  OK  ]  Installed HWE kernel packages removed"
-        if [[ "$KERNEL_VER" != "$(uname -r)" ]]; then
-            echo "[ FAIL ]  Kernel version changed from $KERNEL_VER to $(uname -r)"
-        fi
-        echo "[ INFO ]  Kernel version: $(uname -r)"
+        check_next_kernel
     else
         echo "[ WARN ]  No installed HWE kernel packages. Have they already been removed?"
     fi
@@ -62,9 +69,7 @@ do_full_upgrade() {
     sudo apt update
     echo "[ INFO ]  Performing full-upgrade..."
     sudo apt full-upgrade
-    if [[ "$KERNEL_VER" != "$(uname -r)" ]]; then
-        echo "[ FAIL ]  Kernel version changed from $KERNEL_VER to $(uname -r)"
-    fi
+    check_next_kernel
     echo "[  OK  ]  full-upgrade complete"
 }
 
@@ -101,7 +106,7 @@ config_mbpfan() {
         prev_entry=$(grep -E "^$cfg_entry[[:space:]]*=[[:space:]]*[0-9]*" "$mbpfan_conf") || true
         if [[ -n "$prev_entry" ]]; then
     	    printf "[ WARN ]  Found previous config value:\t$(sed -E "s/(.*)[[:space:]]*#.*/\1/" <<< $prev_entry)\n"
-            sudo sed -iE "s|^$cfg_entry[[:space:]]*=[[:space:]]*[0-9]*|$cfg_entry = $cfg_val|" "$mbpfan_conf"
+            sudo sed -i -E "s|^$cfg_entry[[:space:]]*=[[:space:]]*[0-9]*|$cfg_entry = $cfg_val|" "$mbpfan_conf"
             echo "[ WARN ]  Updated config entry: $cfg_entry = $cfg_val"
         else
             echo "$cfg_entry = $cfg_val$(printf '\t\t')# cat $cfg_path" | sudo tee -a "$mbpfan_conf" >/dev/null
@@ -110,10 +115,10 @@ config_mbpfan() {
     done
     # update min_temp, high_temp, max_temp and polling_interval config values
     sudo sed -i \
-    	-E -e "s/(low_temp = )[0-9]+/\1$min_temp/" \
-    	-E -e "s/(high_temp = )[0-9]+/\1$high_temp/" \
-    	-E -e "s/(max_temp = )[0-9]+/\1$max_temp/" \
-    	-E -e "s/(polling_interval = )[0-9]+/\1$polling_interval/" \
+        -E -e "s/^(low_temp[[:space:]]*=[[:space:]]*)[0-9]+/\1$min_temp/" \
+        -E -e "s/^(high_temp[[:space:]]*=[[:space:]]*)[0-9]+/\1$high_temp/" \
+    	-E -e "s/^(max_temp[[:space:]]*=[[:space:]]*)[0-9]+/\1$max_temp/" \
+        -E -e "s/^(polling_interval[[:space:]]*=[[:space:]]*)[0-9]+/\1$polling_interval/" \
     	"$mbpfan_conf"
     echo "[  OK  ]  $mbpfan_conf updated"
     echo "[ INFO ]  To make additional configuration changes modify $mbpfan_conf"
@@ -138,7 +143,6 @@ install_gpu_switch() {
     echo "[  OK  ]  gpu-switch installed to $sys_install_path/gpu-switch"
     echo "[ INFO ]  To update gpu-switch run:"
     echo "              (cd $local_install_path && git pull && sudo install -m 755 $local_install_path/gpu-switch $sys_install_path/gpu-switch)"
-    sudo cat /sys/kernel/debug/vgaswitcheroo/switch
 }
 
 config_gpu_switch() {
@@ -164,13 +168,26 @@ fi
 EOF
 
     echo "[  OK  ]  $(printf 'PATH="$HOME/.local/scripts:$PATH"') added to $HOME/.profile"
-    source "$HOME/.profile"
     else
         echo "[  OK  ]  $(printf 'PATH="$HOME/.local/scripts:$PATH"') already in $HOME/.profile"
     fi
     echo "[  OK  ]  gpu-switch scripts and services installed"
     echo "[ INFO ]  To check active display run:"
     echo "              sudo cat /sys/kernel/debug/vgaswitcheroo/switch"
+}
+
+use_intel_gpu() {
+    local switch="/sys/kernel/debug/vgaswitcheroo/switch"
+    if ! sudo test -e "$switch"; then
+        echo "[ FAIL ]  Both GPUs are not visible. Start Ubuntu from rEFInd and try again"
+        exit 1
+    fi
+    if sudo grep -q ':IGD:+:' "$switch"; then
+        echo "[  OK  ]  The display is on the Intel GPU"
+        return
+    fi
+    sudo /usr/local/bin/gpu-switch -i
+    do_reboot
 }
 
 config_brcm_wifi() {
@@ -191,6 +208,10 @@ config_brcm_wifi() {
     	xargs ethtool -P | \
     	sed -E "s/Permanent address:[[:space:]]*([a-zA-Z0-9:]+)/\1/"\
     )
+    if [[ ! "$mac_addr" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+        echo "[ FAIL ]  Could not read the Wi-Fi address (got \"$mac_addr\")"
+        exit 1
+    fi
     echo "[ INFO ]  Permanent mac address: $mac_addr"
     sed -i "s/macaddr=xx:xx:xx:xx:xx:xx/macaddr=$mac_addr/" "$local_install_path/brcmfmac43602-pcie.txt"
     echo "[  OK  ]  brcmfmac43602-pcie.txt 'macaddr' value updated"
@@ -207,14 +228,15 @@ config_sys_brightness() {
 }
 
 cleanup() {
-   echo cleanup...
+    #todo: implement removing all backups and leftover files
+    echo cleanup NOT YET IMPLEMENTED
 }
 
 # additional optional features
 install_intel_hw_decode() {
     sudo apt install i965-va-driver vainfo
     ls -l /dev/dri/by-path/ | grep 00:02.0-render
-    vainfo --display drm --device /dev/dri/renderD129
+    vainfo --display drm --device /dev/dri/by-path/pci-0000:00:02.0-render
 }
 
 install_libinput() {
@@ -231,46 +253,24 @@ install_extension_manager() {
     echo "[  OK  ]  Extension Manager installed"
 }
 
-post_reboot() {
-    echo
-    echo
-    echo "[ INFO ]  Reboot required..."
+
+
+do_reboot() {
+    printf "\n\n"
+    echo "[ INFO ]  Reboot required. Run this script again afterwards to continue"
     read -rp "Press Enter to reboot (Ctrl+C to stop) "
     systemctl reboot
+    exit 0
 }
 
-post_none() {
-    echo
-    echo
-}
+none() { :; }
 
-
-declare -i SETUP_STEP
-declare -a SETUP_STATUS
-SETUP_FUNCS=(lock_kernel do_full_upgrade do_snap_updates install_mbpfan config_mbpfan install_gpu_switch config_gpu_switch \
-config_sys_brightness config_brcm_wifi install_intel_hw_decode cleanup)
-POST_FUNCS=(post_reboot post_reboot post_reboot post_none post_none post_none post_none post_none post_none post_none post_none)
-
-get_setup_step() {
-    SETUP_STEP_PATH="./.setup.step"
-    SETUP_STEP=-1
-    if [[ -f "./.setup.step" ]]; then
-        mapfile -t SETUP_STATUS < $SETUP_STEP_PATH
-        for idx in "${!SETUP_STATUS[@]}"; do
-            if (( $SETUP_STEP == -1 && ${SETUP_STATUS[$idx]} == 0 )); then
-                SETUP_STEP=$idx
-                break
-            fi
-        done
-    else
-        SETUP_STATUS=()
-    	for (( i=0; i<"${#SETUP_FUNCS[@]}"; i++ )); do
-            echo 0 | tee -a "$SETUP_STEP_PATH" > /dev/null
-            SETUP_STATUS+=(0)
-        done
-        SETUP_STEP=0
-    fi
-}
+SETUP_FUNCS=(lock_kernel do_full_upgrade do_snap_updates install_mbpfan config_mbpfan install_gpu_switch use_intel_gpu \
+config_gpu_switch config_sys_brightness config_brcm_wifi install_intel_hw_decode)
+POST_FUNCS=(do_reboot do_reboot do_reboot none none none none none none do_reboot none)
+SETUP_STEP_PATH="./.setup.step"
+declare -a SETUP_STATUS=()
+declare -i SETUP_STEP=-1
 
 output_setup_steps() {
     local step_fmt step_status
@@ -289,56 +289,65 @@ output_setup_steps() {
     done
 }
 
-incr_setup_step() {
-    if (( $SETUP_STEP < ${#SETUP_STATUS[@]} && $SETUP_STEP >= 0 )); then
-    	SETUP_STATUS[$SETUP_STEP]=1
-    	SETUP_STEP+=1
+load_status() {
+    if [[ -f "$SETUP_STEP_PATH" ]]; then
+        mapfile -t SETUP_STATUS < "$SETUP_STEP_PATH"
     fi
+    # start over if there is no saved progress, or steps were added or removed since
+    if (( ${#SETUP_STATUS[@]} != ${#SETUP_FUNCS[@]} )); then
+        SETUP_STATUS=()
+        for idx in "${!SETUP_FUNCS[@]}"; do SETUP_STATUS+=(0); done
+    fi
+}
+
+find_next_step() {
+    local idx
+    SETUP_STEP=-1
+    for idx in "${!SETUP_STATUS[@]}"; do
+        if (( SETUP_STATUS[idx] == 0 )); then
+            SETUP_STEP=$idx
+            break
+        fi
+    done
+}
+
+run_step() {
+    local idx=$1
+    echo "Executing setup step \"${SETUP_FUNCS[$idx]}\"..."
+    "${SETUP_FUNCS[$idx]}"
+    # only reached if the step succeeded
+    SETUP_STATUS[$idx]=1
     printf "%d\n" "${SETUP_STATUS[@]}" > "$SETUP_STEP_PATH"
+    "${POST_FUNCS[$idx]}"
+    printf "\n\n"
 }
 
 do_setup() {
-    if (( $SETUP_STEP == -1 )); then
-        echo "All setup steps complete."
-    else
-        read -rp "Press Enter to continue setup or enter a setup step to run (Ctrl+C to stop) " answer
-        if [[ -z $answer ]]; then
-            echo "Continuing setup..."
-            for (( i=$SETUP_STEP; i<${#SETUP_FUNCS[@]} - 1; i++ )); do
-                echo "Executing setup step \""${SETUP_FUNCS[$i]}"\"..."
-                "${SETUP_FUNCS[$i]}"
-                incr_setup_step
-                "${POST_FUNCS[$i]}"
-                printf "\n\n\n"
-            done
-            if (( $SETUP_STEP >= ${#SETUP_FUNCS[@]} )); then
-                echo "All setup steps complete."
-            fi
-        elif (( $answer < ${#SETUP_STATUS[@]} && $answer >= 0 )); then
-            echo "Executing setup step \""${SETUP_FUNCS[$answer]}"\"..."
-            incr_setup_step
-            "${POST_FUNCS[$answer]}"
-            output_setup_steps
-            do_setup
+    local answer idx
+    while true; do
+        find_next_step
+        output_setup_steps
+        if (( SETUP_STEP == -1 )); then
+            echo "All setup steps complete."
         fi
-    fi
-    # press enter to continue setup
-    # Or enter a specific setup step to run
+        read -rp "Press Enter to continue setup or enter a setup step to run (Ctrl+C to stop) " answer
+        if [[ -z "$answer" ]]; then
+            for idx in "${!SETUP_FUNCS[@]}"; do
+                if (( SETUP_STATUS[idx] == 0 )); then
+                    run_step "$idx"
+                fi
+            done
+            echo "All setup steps complete."
+            return
+        elif [[ "$answer" =~ ^[0-9]+$ ]] && (( 10#$answer < ${#SETUP_FUNCS[@]} )); then
+            run_step "$((10#$answer))"
+        else
+            echo "[ WARN ]  \"$answer\" is not a setup step"
+        fi
+    done
 }
 
 get_versions
-get_setup_step
-output_setup_steps
+load_status
 do_setup
 
-    
-
-#lock_kernel
-#do_full_upgrade
-#do_snap_updates
-#install_mbpfan
-#config_mbpfan
-#install_gpu_switch
-#config_gpu_switch
-#config_sys_brightness
-#config_brcm_wifi
