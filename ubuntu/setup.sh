@@ -55,9 +55,6 @@ lock_kernel() {
     else
         echo "[ WARN ]  No installed HWE kernel packages. Have they already been removed?"
     fi
-    echo "[ INFO ]  Reboot required"
-    read -rp "Press Enter to reboot (Ctrl+C to stop) "
-    systemctl reboot
 }
 
 
@@ -68,17 +65,13 @@ do_full_upgrade() {
     if [[ "$KERNEL_VER" != "$(uname -r)" ]]; then
         echo "[ FAIL ]  Kernel version changed from $KERNEL_VER to $(uname -r)"
     fi
-    echo "[  OK  ]  full-upgrade complete. Reboot required"
-    read -rp "Press Enter to reboot (Ctrl+C to stop) "
-    systemctl reboot
+    echo "[  OK  ]  full-upgrade complete"
 }
 
 do_snap_updates() {
     echo "[ INFO ] Updating App Center installed applications..."
     sudo snap refresh
     echo "[  OK  ]  App Center updates complete. Reboot required"
-    read -rp "Press Enter to reboot (Ctrl+C to stop) "
-    systemctl reboot
 }
 
 
@@ -137,8 +130,10 @@ install_gpu_switch() {
     echo "[ INFO ]  Installing git..."
     sudo apt install git
     echo "[  OK  ]  git installed"
-    echo "[ INFO ]  Cloning $gpu_switch_git into $local_install_path..."
-    (cd ~/.local && git clone "$gpu_switch_git")
+    if [[ ! -f "$local_install_path/gpu-switch" ]]; then
+        echo "[ INFO ]  Cloning $gpu_switch_git into $local_install_path..."
+    	(cd ~/.local && git clone "$gpu_switch_git")
+    fi
     sudo install -m 755 "$local_install_path/gpu-switch" "$sys_install_path/gpu-switch"
     echo "[  OK  ]  gpu-switch installed to $sys_install_path/gpu-switch"
     echo "[ INFO ]  To update gpu-switch run:"
@@ -167,6 +162,7 @@ if [ -d "$HOME/.local/scripts" ] ; then
     PATH="$HOME/.local/scripts:$PATH"
 fi
 EOF
+
     echo "[  OK  ]  $(printf 'PATH="$HOME/.local/scripts:$PATH"') added to $HOME/.profile"
     source "$HOME/.profile"
     else
@@ -183,9 +179,11 @@ config_brcm_wifi() {
     local_install_path="$HOME/.local/brcm"
     sys_install_path="/lib/firmware/brcm"
     brcm_git="https://gist.github.com/9614c16a8ea09731a9d5e91685bd8c80.git"
-    mkdir -p "$local_install_path"
-    echo "[ INFO ]  Cloning $brcm_git into $local_install_path..."
-    (cd ~/.local && git clone "$brcm_git" "$local_install_path")
+    if [[ ! -f "$local_install_path/brcmfmac43602-pcie.txt" ]]; then
+        mkdir -p "$local_install_path"
+        echo "[ INFO ]  Cloning $brcm_git into $local_install_path..."
+        (cd ~/.local && git clone "$brcm_git" "$local_install_path")
+    fi
     mac_addr=$( \
     	ip -br link | \
     	grep wl | \
@@ -206,6 +204,10 @@ config_sys_brightness() {
     gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled false
     sudo systemctl mask --now iio-sensor-proxy.service
     echo "[  OK  ]  Brightness setting is now static and will not be changed by ambient light sensor"
+}
+
+cleanup() {
+   echo cleanup...
 }
 
 # additional optional features
@@ -229,12 +231,108 @@ install_extension_manager() {
     echo "[  OK  ]  Extension Manager installed"
 }
 
+post_reboot() {
+    echo
+    echo
+    echo "[ INFO ]  Reboot required..."
+    read -rp "Press Enter to reboot (Ctrl+C to stop) "
+    systemctl reboot
+}
 
-# config_libinput() {
+post_none() {
+    echo
+    echo
+}
 
-# }
+
+declare -i SETUP_STEP
+declare -a SETUP_STATUS
+SETUP_FUNCS=(lock_kernel do_full_upgrade do_snap_updates install_mbpfan config_mbpfan install_gpu_switch config_gpu_switch \
+config_sys_brightness config_brcm_wifi install_intel_hw_decode cleanup)
+POST_FUNCS=(post_reboot post_reboot post_reboot post_none post_none post_none post_none post_none post_none post_none post_none)
+
+get_setup_step() {
+    SETUP_STEP_PATH="./.setup.step"
+    SETUP_STEP=-1
+    if [[ -f "./.setup.step" ]]; then
+        mapfile -t SETUP_STATUS < $SETUP_STEP_PATH
+        for idx in "${!SETUP_STATUS[@]}"; do
+            if (( $SETUP_STEP == -1 && ${SETUP_STATUS[$idx]} == 0 )); then
+                SETUP_STEP=$idx
+                break
+            fi
+        done
+    else
+        SETUP_STATUS=()
+    	for (( i=0; i<"${#SETUP_FUNCS[@]}"; i++ )); do
+            echo 0 | tee -a "$SETUP_STEP_PATH" > /dev/null
+            SETUP_STATUS+=(0)
+        done
+        SETUP_STEP=0
+    fi
+}
+
+output_setup_steps() {
+    local step_fmt step_status
+    step_fmt="%-8s%2d) %s\n"
+    printf "%s\n" "--------------------------------------"
+    printf "\t     %s\n" "Setup steps"
+    printf "%s\n" "--------------------------------------"
+    for idx in "${!SETUP_FUNCS[@]}"; do
+        step_status=""
+        if (( $idx == $SETUP_STEP )); then
+            step_status="--->"
+        elif (( ${SETUP_STATUS[$idx]} == 1 )); then
+            step_status="done"
+        fi
+        printf "$step_fmt" "$step_status" "$idx" "${SETUP_FUNCS[$idx]}"
+    done
+}
+
+incr_setup_step() {
+    if (( $SETUP_STEP < ${#SETUP_STATUS[@]} && $SETUP_STEP >= 0 )); then
+    	SETUP_STATUS[$SETUP_STEP]=1
+    	SETUP_STEP+=1
+    fi
+    printf "%d\n" "${SETUP_STATUS[@]}" > "$SETUP_STEP_PATH"
+}
+
+do_setup() {
+    if (( $SETUP_STEP == -1 )); then
+        echo "All setup steps complete."
+    else
+        read -rp "Press Enter to continue setup or enter a setup step to run (Ctrl+C to stop) " answer
+        if [[ -z $answer ]]; then
+            echo "Continuing setup..."
+            for (( i=$SETUP_STEP; i<${#SETUP_FUNCS[@]} - 1; i++ )); do
+                echo "Executing setup step \""${SETUP_FUNCS[$i]}"\"..."
+                "${SETUP_FUNCS[$i]}"
+                incr_setup_step
+                "${POST_FUNCS[$i]}"
+                printf "\n\n\n"
+            done
+            if (( $SETUP_STEP >= ${#SETUP_FUNCS[@]} )); then
+                echo "All setup steps complete."
+            fi
+        elif (( $answer < ${#SETUP_STATUS[@]} && $answer >= 0 )); then
+            echo "Executing setup step \""${SETUP_FUNCS[$answer]}"\"..."
+            incr_setup_step
+            "${POST_FUNCS[$answer]}"
+            output_setup_steps
+            do_setup
+        fi
+    fi
+    # press enter to continue setup
+    # Or enter a specific setup step to run
+}
 
 get_versions
+get_setup_step
+output_setup_steps
+do_setup
+
+    
+
 #lock_kernel
 #do_full_upgrade
 #do_snap_updates
@@ -243,4 +341,4 @@ get_versions
 #install_gpu_switch
 #config_gpu_switch
 #config_sys_brightness
-config_brcm_wifi
+#config_brcm_wifi
