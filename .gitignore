@@ -4,3 +4,5 @@ ubuntu-intel-mbp-files/*
 ubuntu/todo.txt
 screenshots/
 screenshots/*
+ubuntu/.setup.step
+live-usb/efi-before.txt
